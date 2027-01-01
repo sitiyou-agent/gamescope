@@ -10,3 +10,4 @@ option('enable_openvr_support',      type : 'boolean', value : true, description
 option('enable_tests',               type : 'boolean', value : true, description: 'Build unit tests')
 option('enable_zenity',              type : 'boolean', value : true, description: 'Build with zenity support in the WSI layers error handling')
 option('benchmark', type: 'feature', description: 'Benchmark tools')
+option('libplacebo', type: 'feature', value: 'disabled', description: 'Enable mpv-style shader chains on the SDR game layer')

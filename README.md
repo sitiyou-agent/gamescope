@@ -104,3 +104,25 @@ Pull requests for improving Reshade compatibility support are appreciated.
 ## Status of Gamescope Packages
 
 [![Packaging status](https://repology.org/badge/vertical-allrepos/gamescope.svg?exclude_unsupported=1)](https://repology.org/project/gamescope/versions)
+
+## Optional libplacebo upscaling
+
+Build with `-Dlibplacebo=enabled` and libplacebo 7.387 or newer. Start with
+`-F libplacebo` to select the shared Vulkan graphics and compute queue.
+Vulkan 1.3, hostQueryReset and synchronization2 are required for this mode.
+
+```sh
+gamescope -w 1280 -h 720 -W 3840 -H 2160 -f -F libplacebo \
+  --glsl-shader /path/to/Anime4K_Restore_CNN_M.glsl \
+  --glsl-shader /path/to/Anime4K_Upscale_CNN_x2_M.glsl \
+  --scale-filter ewa_lanczos -- wine game.exe
+```
+
+Pass zero or more trusted mpv/libplacebo shader files in order. The default
+spatial filter is ewa_lanczos. Shader hook stages and WHEN conditions still
+apply. For typical X11 windows use MAIN or RGB hooks, not chroma-only hooks.
+The pre-pass processes opaque SDR RGB on the base layer when both axes are
+magnified. It ignores X padding, leaves overlays to Gamescope, and uses an
+8-bit RGBA intermediate. HDR and YCbCr inputs fall back to linear sampling.
+Shader files are read at startup. An invalid path or filter fails startup.
+Runtime shader errors are logged and disable the pre-pass for that run.
