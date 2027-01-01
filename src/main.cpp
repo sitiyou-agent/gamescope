@@ -23,6 +23,9 @@
 #include <climits>
 
 #include "main.hpp"
+#if HAVE_LIBPLACEBO
+#include "placebo.h"
+#endif
 #include "steamcompmgr.hpp"
 #include "rendervulkan.hpp"
 #include "wlserver.hpp"
@@ -56,6 +59,12 @@ const char *g_pOriginalWaylandDisplay = nullptr;
 bool g_bAllowDeferredBackend = false;
 
 int g_nCursorScaleHeight = -1;
+
+#if HAVE_LIBPLACEBO
+std::vector<const char *> g_placeboShaders;
+const char *g_placeboScale = nullptr;
+bool g_placeboEnabled = false;
+#endif
 
 const struct option *gamescope_options = (struct option[]){
 	{ "help", no_argument, nullptr, 0 },
@@ -152,6 +161,10 @@ const struct option *gamescope_options = (struct option[]){
 	{ "hdr-debug-force-output", no_argument, nullptr, 0 },
 	{ "hdr-debug-heatmap", no_argument, nullptr, 0 },
 
+#if HAVE_LIBPLACEBO
+	{ "glsl-shader", required_argument, nullptr, 0 },
+	{ "scale-filter", required_argument, nullptr, 0 },
+#endif
 	{ "reshade-effect", required_argument, nullptr, 0 },
 	{ "reshade-technique-idx", required_argument, nullptr, 0 },
 
@@ -270,6 +283,13 @@ const char usage[] =
 	"  --hdr-debug-force-output       forces support and output to HDR10 PQ even if the output does not support it (will look very wrong if it doesn't)\n"
 	"  --hdr-debug-heatmap            displays a heatmap-style debug view of HDR luminence across the scene in nits."
 	"\n"
+#if HAVE_LIBPLACEBO
+	"libplacebo options:\n"
+	"  -F libplacebo                  enable libplacebo upscaling on the SDR game layer\n"
+	"  --glsl-shader PATH             append an mpv .hook/.glsl file (repeatable, -F libplacebo)\n"
+	"  --scale-filter NAME            libplacebo spatial filter (default: ewa_lanczos)\n"
+	"\n"
+#endif
 	"Reshade shader options:\n"
 	"  --reshade-effect               sets the name of a reshade shader to use in either /usr/share/gamescope/reshade/Shaders or ~/.local/share/gamescope/reshade/Shaders\n"
 	"  --reshade-technique-idx        sets technique idx to use from the reshade effect\n"
@@ -791,6 +811,16 @@ int main(int argc, char **argv)
 				break;
 			case 0: // long options without a short option
 				opt_name = gamescope_options[opt_index].name;
+#if HAVE_LIBPLACEBO
+				if (strcmp(opt_name, "glsl-shader") == 0) {
+					g_placeboShaders.push_back(optarg);
+					break;
+				}
+				if (strcmp(opt_name, "scale-filter") == 0) {
+					g_placeboScale = optarg;
+					break;
+				}
+#endif
 				if (strcmp(opt_name, "help") == 0) {
 					gamescope::PrintVersion();
 					fprintf(stderr, "%s", usage);
@@ -872,6 +902,17 @@ int main(int argc, char **argv)
 				return 1;
 		}
 	}
+
+#if HAVE_LIBPLACEBO
+	g_placeboEnabled = g_wantedUpscaleFilter == GamescopeUpscaleFilter::LIBPLACEBO;
+	if ( !g_placeboEnabled && ( g_placeboScale || !g_placeboShaders.empty() ) )
+	{
+		fprintf(stderr, "gamescope: --glsl-shader and --scale-filter require -F libplacebo\n");
+		return 1;
+	}
+	if ( !g_placeboScale )
+		g_placeboScale = "ewa_lanczos";
+#endif
 
 	// Steam preloads its overlay into us, but only the SDL backend can draw it.
 	// A ConVar or script override comes too late to unload it.
@@ -1122,6 +1163,10 @@ int main(int argc, char **argv)
 	wlserver_run();
 
 	steamCompMgrThread.join();
+#if HAVE_LIBPLACEBO
+	if ( g_placeboEnabled )
+		gs_pl_destroy();
+#endif
 
 	gamescope::Process::KillAllChildren( getpid(), SIGTERM );
 	gamescope::Process::WaitForAllChildren();

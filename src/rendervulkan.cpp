@@ -58,6 +58,9 @@
 #include "shaders/ffx_fsr1.h"
 
 #include "reshade_effect_manager.hpp"
+#if HAVE_LIBPLACEBO
+#include "placebo.h"
+#endif
 
 extern bool g_bWasPartialComposite;
 extern bool g_bAllowDeferredBackend;
@@ -373,6 +376,10 @@ bool CVulkanDevice::selectPhysDev(VkSurfaceKHR surface)
 				computeOnlyIndex = std::min(computeOnlyIndex, i);
 		}
 
+#if HAVE_LIBPLACEBO
+		if ( g_placeboEnabled && ( generalIndex == ~0u || deviceProperties.apiVersion < VK_API_VERSION_1_3 ) )
+			continue;
+#endif
 		if (generalIndex != ~0u || computeOnlyIndex != ~0u)
 		{
 			// Select the device if it's the first one or the preferred one
@@ -401,6 +408,11 @@ bool CVulkanDevice::selectPhysDev(VkSurfaceKHR surface)
 
 				m_queueFamily = computeOnlyIndex == ~0u ? generalIndex : computeOnlyIndex;
 				m_generalQueueFamily = generalIndex;
+#if HAVE_LIBPLACEBO
+				// libplacebo needs graphics. Use a single family for exclusive images.
+				if ( g_placeboEnabled )
+					m_queueFamily = generalIndex;
+#endif
 				m_physDev = cphysDev;
 
 				/* When Intel uses compute-only queue for Gamescope composition, some games
@@ -530,6 +542,21 @@ bool CVulkanDevice::createDevice()
 		};
 		vk.GetPhysicalDeviceFeatures2( physDev(), &features2 );
 
+#if HAVE_LIBPLACEBO
+		VkPhysicalDeviceVulkan13Features support13 = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+		};
+		if ( g_placeboEnabled )
+		{
+			features2.pNext = &support13;
+			vk.GetPhysicalDeviceFeatures2( physDev(), &features2 );
+		}
+		if ( g_placeboEnabled && ( !vulkan12Features.hostQueryReset || !support13.synchronization2 ) )
+		{
+			vk_log.errorf("libplacebo requires Vulkan 1.3, hostQueryReset and synchronization2");
+			return false;
+		}
+#endif
 		m_bSupportsFp16 = vulkan12Features.shaderFloat16 && features2.features.shaderInt16;
 	}
 
@@ -632,6 +659,9 @@ bool CVulkanDevice::createDevice()
 #if 0
 		.pNext = &maintenance5,
 #endif
+#if HAVE_LIBPLACEBO
+		.synchronization2 = g_placeboEnabled,
+#endif
 		.dynamicRendering = VK_TRUE,
 	};
 
@@ -670,6 +700,9 @@ bool CVulkanDevice::createDevice()
 		.pNext = std::exchange(features2.pNext, &vulkan12Features),
 		.shaderFloat16 = m_bSupportsFp16,
 		.scalarBlockLayout = VK_TRUE,
+#if HAVE_LIBPLACEBO
+		.hostQueryReset = g_placeboEnabled,
+#endif
 		.timelineSemaphore = VK_TRUE,
 	};
 
@@ -716,6 +749,16 @@ bool CVulkanDevice::createDevice()
 		m_generalQueue = m_queue;
 	else
 		vk.GetDeviceQueue(device(), m_generalQueueFamily, 0, &m_generalQueue);
+
+#if HAVE_LIBPLACEBO
+	if ( g_placeboEnabled && !gs_pl_init(instance(), g_pfn_vkGetInstanceProcAddr,
+			physDev(), device(), m_queueFamily, &deviceCreateInfo, g_placeboScale,
+			g_placeboShaders.data(), int(g_placeboShaders.size())) )
+	{
+		vk_log.errorf("Failed to initialize libplacebo");
+		return false;
+	}
+#endif
 
 	return true;
 }
@@ -1354,7 +1397,13 @@ uint64_t CVulkanDevice::submitInternal( CVulkanCmdBuffer* cmdBuffer )
 	{
 		pWaitSemaphores.push_back( dep.pTimelineSemaphore->pVkSemaphore );
 		ulWaitPoints.push_back( dep.ulPoint );
-		uWaitStageFlags.push_back( VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT );
+#if HAVE_LIBPLACEBO
+		// Ownership transfers bracket libplacebo and must also wait on acquire.
+		if ( g_placeboEnabled )
+			uWaitStageFlags.push_back( VK_PIPELINE_STAGE_ALL_COMMANDS_BIT );
+		else
+#endif
+			uWaitStageFlags.push_back( VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT );
 	}
 
 	VkTimelineSemaphoreSubmitInfo timelineInfo = {
@@ -1953,6 +2002,18 @@ void CVulkanCmdBuffer::prepareSrcImage(CVulkanTexture *image)
 	result.first->second.needsImport = image->externalImage();
 	result.first->second.needsExport = image->externalImage();
 }
+
+#if HAVE_LIBPLACEBO
+// Acquire foreign DMA-BUFs exactly once. Move the matching export and the
+// strong reference to the final submission, after libplacebo has read them.
+void CVulkanCmdBuffer::acquireForPlacebo(gamescope::Rc<CVulkanTexture> image, CVulkanCmdBuffer *after)
+{
+	prepareSrcImage(image.get());
+	insertBarrier();
+	after->m_textureState.insert(m_textureState.extract(image.get()));
+	after->m_textureRefs.emplace_back(std::move(image));
+}
+#endif
 
 void CVulkanCmdBuffer::prepareDestImage(CVulkanTexture *image)
 {
@@ -3982,8 +4043,8 @@ struct BlitPushData_t
 			scale[i] = layer->scale;
 			offset[i] = layer->offsetPixelCenter();
 			opacity[i] = layer->opacity;
-            // SGSR only exists as a pre-pass, a layer still carrying it samples as linear.
-            GamescopeUpscaleFilter eFilter = layer->filter == GamescopeUpscaleFilter::SGSR ? GamescopeUpscaleFilter::LINEAR : layer->filter;
+            // Pre-pass filters left on a layer fall back to linear sampling.
+            GamescopeUpscaleFilter eFilter = (layer->filter == GamescopeUpscaleFilter::SGSR || layer->filter == GamescopeUpscaleFilter::LIBPLACEBO) ? GamescopeUpscaleFilter::LINEAR : layer->filter;
             if (layer->isScreenSize() || (eFilter == GamescopeUpscaleFilter::LINEAR && layer->viewConvertsToLinearAutomatically()))
                 u_shaderFilter |= ((uint32_t)GamescopeUpscaleFilter::FROM_VIEW) << (i * 4);
             else
@@ -4154,7 +4215,7 @@ struct RcasPushData_t
 		{
 			const FrameInfo_t::Layer_t *layer = &frameInfo->layers.get( i );
 
-            GamescopeUpscaleFilter eFilter = layer->filter == GamescopeUpscaleFilter::SGSR ? GamescopeUpscaleFilter::LINEAR : layer->filter;
+            GamescopeUpscaleFilter eFilter = (layer->filter == GamescopeUpscaleFilter::SGSR || layer->filter == GamescopeUpscaleFilter::LIBPLACEBO) ? GamescopeUpscaleFilter::LINEAR : layer->filter;
             if (i == 0 || layer->isScreenSize() || (eFilter == GamescopeUpscaleFilter::LINEAR && layer->viewConvertsToLinearAutomatically()))
                 u_shaderFilter |= ((uint32_t)GamescopeUpscaleFilter::FROM_VIEW) << (i * 4);
             else
@@ -4339,6 +4400,7 @@ namespace
 			case GamescopeUpscaleFilter::NIS:     return "nis";
 			case GamescopeUpscaleFilter::PIXEL:   return "pixel";
 			case GamescopeUpscaleFilter::SGSR:    return "sgsr";
+			case GamescopeUpscaleFilter::LIBPLACEBO: return "libplacebo";
 			default:                              return "view";
 		}
 	}
@@ -4466,6 +4528,55 @@ namespace
 
 ReshadeEffectPipeline *g_pLastReshadeEffect = nullptr;
 
+#if HAVE_LIBPLACEBO
+static bool placebo_upscale(FrameInfo_t::Layer_t &layer, CVulkanCmdBuffer *after)
+{
+	static auto ready = g_device.CreateTimelineSemaphore(0);
+	static auto readDone = g_device.CreateTimelineSemaphore(0);
+	static auto writeDone = g_device.CreateTimelineSemaphore(0);
+	static uint64_t point = 0;
+	static gamescope::Rc<CVulkanTexture> target;
+
+	const uint32_t width = layer.integerWidth(), height = layer.integerHeight();
+	if ( !width || !height )
+		return false;
+	if ( !target || target->width() != width || target->height() != height )
+	{
+		CVulkanTexture::createFlags flags;
+		flags.bSampled = flags.bStorage = flags.bColorAttachment = true;
+		gamescope::Rc<CVulkanTexture> texture = new CVulkanTexture();
+		if ( !texture->BInit(width, height, 1, DRM_FORMAT_ABGR8888, flags) )
+			return false;
+		target = texture;
+	}
+	if ( !ready || !readDone || !writeDone )
+		return false;
+
+	auto before = g_device.commandBuffer();
+	for ( const auto &dep : after->GetExternalDependencies() )
+		before->AddDependency(dep.pTimelineSemaphore, dep.ulPoint);
+	before->acquireForPlacebo(layer.tex, after);
+	before->AddSignal(ready, ++point);
+	g_device.submit(std::move(before));
+
+	auto image = [](CVulkanTexture *tex) {
+		return GsPlImage{ tex->vkImage(), tex->format(), tex->width(), tex->height() };
+	};
+	if ( !gs_pl_render(image(layer.tex.get()), image(target.get()), ready->pVkSemaphore,
+	                  readDone->pVkSemaphore, writeDone->pVkSemaphore, point) )
+	{
+		after->AddDependency(ready, point);
+		return false;
+	}
+	after->AddDependency(readDone, point);
+	after->AddDependency(writeDone, point);
+	layer.tex = target;
+	layer.scale = {1.0f, 1.0f};
+	layer.filter = GamescopeUpscaleFilter::LINEAR;
+	return true;
+}
+#endif
+
 std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamescope::Rc<CVulkanTexture> pPipewireTexture, bool partial, gamescope::Rc<CVulkanTexture> pOutputOverride, bool increment, std::unique_ptr<CVulkanCmdBuffer> pInCommandBuffer )
 {
 	EOTF outputTF = frameInfo->outputEncodingEOTF;
@@ -4530,6 +4641,25 @@ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamesco
 		if ( layer.acquirePoint )
 			cmdBuffer->AddDependency( layer.acquirePoint->GetTimeline()->ToVkSemaphore(), layer.acquirePoint->GetPoint() );
 	}
+
+#if HAVE_LIBPLACEBO
+	std::optional<FrameInfo_t> scaled;
+	if ( g_placeboEnabled && frameInfo->usePlaceboLayer0 && frameInfo->layers.count() && !partial )
+	{
+		static bool failed = false;
+		if ( !failed )
+		{
+			scaled.emplace(*frameInfo);
+			if ( placebo_upscale(scaled->layers.get(0), cmdBuffer.get()) )
+				frameInfo = &*scaled;
+			else
+			{
+				vk_log.errorf("libplacebo render failed, switching to linear filtering");
+				failed = true;
+			}
+		}
+	}
+#endif
 
 	const std::optional<uint32_t> oTimingSlot = CompositeTimingBegin( cmdBuffer.get() );
 
@@ -4736,7 +4866,9 @@ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamesco
 		static char szKeys[ 3 ][ 2 ][ 8 ][ 32 ];
 		GamescopeUpscaleFilter eFilter = frameInfo->layers.count() ? frameInfo->layers.get( 0 ).filter : GamescopeUpscaleFilter::LINEAR;
 		// Label the pass that ran, including HDR fallback and cached frames.
-		if ( frameInfo->useSGSRLayer0 )
+		if ( frameInfo->usePlaceboLayer0 )
+			eFilter = GamescopeUpscaleFilter::LIBPLACEBO;
+		else if ( frameInfo->useSGSRLayer0 )
 			eFilter = GamescopeUpscaleFilter::SGSR;
 		else if ( frameInfo->useFSRLayer0 )
 			eFilter = GamescopeUpscaleFilter::FSR;

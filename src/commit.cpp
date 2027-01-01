@@ -158,7 +158,11 @@ bool commit_t::ShouldPreemptivelyUpscale( GamescopeUpscaleFilter eFilter, Gamesc
     calc_scale_factor( eScaler, flScaleX, flScaleY, vulkanTex->width(), vulkanTex->height() );
 
     // The pre-emptive paint forces the global scale to one, so judge magnification without it and on both axes like the paint path.
-    if ( ResolveUpscaleFilter( eFilter, colorspace(), vulkanTex->isYcbcr() ) == GamescopeUpscaleFilter::SGSR )
+    if ( eFilter == GamescopeUpscaleFilter::LIBPLACEBO &&
+         ResolveUpscaleFilter( eFilter, colorspace(), vulkanTex->isYcbcr() ) != eFilter )
+        return false;
+    if ( eFilter == GamescopeUpscaleFilter::LIBPLACEBO ||
+         ResolveUpscaleFilter( eFilter, colorspace(), vulkanTex->isYcbcr() ) == GamescopeUpscaleFilter::SGSR )
     {
         float flUpscaleX = 1.0f;
         float flUpscaleY = 1.0f;

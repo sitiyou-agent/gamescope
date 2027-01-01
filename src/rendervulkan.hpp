@@ -291,6 +291,7 @@ struct FrameInfo_t
 	bool useFSRLayer0;
 	bool useNISLayer0;
 	bool useSGSRLayer0;
+	bool usePlaceboLayer0;
 	// Upscale settings for this frame.
 	GamescopeUpscaleFilter eUpscaleFilter = GamescopeUpscaleFilter::LINEAR;
 	GamescopeUpscaleScaler eUpscaleScaler = GamescopeUpscaleScaler::AUTO;
@@ -1036,6 +1037,9 @@ public:
 
 
 	void prepareSrcImage(CVulkanTexture *image);
+#if HAVE_LIBPLACEBO
+	void acquireForPlacebo(gamescope::Rc<CVulkanTexture> image, CVulkanCmdBuffer *after);
+#endif
 	void prepareDestImage(CVulkanTexture *image);
 	void discardImage(CVulkanTexture *image);
 	void markDirty(CVulkanTexture *image);

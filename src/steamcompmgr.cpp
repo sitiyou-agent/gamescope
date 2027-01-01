@@ -1174,6 +1174,13 @@ static gamescope::ConCommand cc_scaling_filter( "scaling_filter", "Set the scali
 		return;
 	}
 
+#if HAVE_LIBPLACEBO
+	if ( *oFilter == GamescopeUpscaleFilter::LIBPLACEBO && !g_placeboEnabled )
+	{
+		console_log.errorf( "Start gamescope with -F libplacebo to enable this filter" );
+		return;
+	}
+#endif
 	g_nPendingUpscaleFilter = int32_t( *oFilter );
 });
 
@@ -3548,6 +3555,7 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
 					frameInfo.useFSRLayer0 = eLayer0Filter == GamescopeUpscaleFilter::FSR && needsScaling;
 					frameInfo.useNISLayer0 = eLayer0Filter == GamescopeUpscaleFilter::NIS && needsScaling;
 					frameInfo.useSGSRLayer0 = eLayer0Filter == GamescopeUpscaleFilter::SGSR && needsScaling;
+					frameInfo.usePlaceboLayer0 = eLayer0Filter == GamescopeUpscaleFilter::LIBPLACEBO && needsScaling;
 				}
 				if ( pFocus == GetCurrentMouseFocus() )
 					update_touch_scaling( &frameInfo );
@@ -3727,6 +3735,7 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
 		frameInfo.useFSRLayer0 = false;
 		frameInfo.useNISLayer0 = false;
 		frameInfo.useSGSRLayer0 = false;
+		frameInfo.usePlaceboLayer0 = false;
 	}
 
 	pFocus->eActiveUpscaler = GamescopeUpscaleFilter::LINEAR;
@@ -3734,6 +3743,8 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
 		pFocus->eActiveUpscaler = GamescopeUpscaleFilter::FSR;
 	else if ( frameInfo.useNISLayer0 )
 		pFocus->eActiveUpscaler = GamescopeUpscaleFilter::NIS;
+	else if ( frameInfo.usePlaceboLayer0 )
+		pFocus->eActiveUpscaler = GamescopeUpscaleFilter::LIBPLACEBO;
 	else if ( frameInfo.useSGSRLayer0 )
 		pFocus->eActiveUpscaler = GamescopeUpscaleFilter::SGSR;
 	// A full blur draws layer 0 from the blurred image, so its filter never runs.
@@ -9534,6 +9545,7 @@ void update_wayland_res(const std::shared_ptr<CommitDoneList_t> &doneCommits, st
 		upscaledFrameInfo.useFSRLayer0 = eLayer0Filter == GamescopeUpscaleFilter::FSR;
 		upscaledFrameInfo.useNISLayer0 = eLayer0Filter == GamescopeUpscaleFilter::NIS;
 		upscaledFrameInfo.useSGSRLayer0 = eLayer0Filter == GamescopeUpscaleFilter::SGSR;
+		upscaledFrameInfo.usePlaceboLayer0 = eLayer0Filter == GamescopeUpscaleFilter::LIBPLACEBO;
 		globalScaleRatio = flOldGlobalScale;
 		zoomScaleRatio = flOldZoomScale;
 		overscanScaleRatio = flOldOverscanScale;

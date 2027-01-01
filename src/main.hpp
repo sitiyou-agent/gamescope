@@ -45,6 +45,7 @@ enum class GamescopeUpscaleFilter : uint32_t
     NIS,
     PIXEL,
     SGSR,
+    LIBPLACEBO,
 
     FROM_VIEW = 0xF, // internal
 };
@@ -65,6 +66,8 @@ static constexpr bool SgsrSupportsInput( GamescopeAppTextureColorspace eColorspa
 // Sharp ran FSR before SGSR existed, so HDR keeps that rather than losing the sharpening. Neither pre-pass reads the YCbCr slot.
 static constexpr GamescopeUpscaleFilter ResolveUpscaleFilter( GamescopeUpscaleFilter eFilter, GamescopeAppTextureColorspace eColorspace, bool bYcbcr )
 {
+    if ( eFilter == GamescopeUpscaleFilter::LIBPLACEBO && !SgsrSupportsInput( eColorspace, bYcbcr ) )
+        return GamescopeUpscaleFilter::LINEAR;
     if ( eFilter != GamescopeUpscaleFilter::SGSR || SgsrSupportsInput( eColorspace, bYcbcr ) )
         return eFilter;
     return bYcbcr ? GamescopeUpscaleFilter::LINEAR : GamescopeUpscaleFilter::FSR;
@@ -118,6 +121,9 @@ inline std::optional<GamescopeUpscaleFilter> ParseUpscaleFilter( std::string_vie
         { "nis",     GamescopeUpscaleFilter::NIS },
         { "pixel",   GamescopeUpscaleFilter::PIXEL },
         { "sgsr",    GamescopeUpscaleFilter::SGSR },
+#if HAVE_LIBPLACEBO
+        { "libplacebo", GamescopeUpscaleFilter::LIBPLACEBO },
+#endif
     };
     for ( const auto &[svFilterName, eFilter] : k_Filters )
     {
@@ -127,6 +133,12 @@ inline std::optional<GamescopeUpscaleFilter> ParseUpscaleFilter( std::string_vie
     return std::nullopt;
 }
 
+#if HAVE_LIBPLACEBO
+#include <vector>
+extern std::vector<const char *> g_placeboShaders;
+extern const char *g_placeboScale;
+extern bool g_placeboEnabled;
+#endif
 extern GamescopeUpscaleFilter g_wantedUpscaleFilter;
 extern GamescopeUpscaleScaler g_wantedUpscaleScaler;
 extern int g_upscaleFilterSharpness;

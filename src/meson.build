@@ -142,6 +142,11 @@ luajit_dep = dependency( 'luajit' )
 libinput_dep = dependency('libinput', required: true)
 
 gamescope_cpp_args = []
+placebo_dep = dependency('libplacebo', version: '>=7.387.0', required: get_option('libplacebo'))
+if placebo_dep.found()
+  src += 'placebo.c'
+  gamescope_cpp_args += '-DHAVE_LIBPLACEBO=1'
+endif
 if drm_dep.found()
   src += 'Backends/DRMBackend.cpp'
   src += 'modegen.cpp'
@@ -212,7 +217,7 @@ gamescope_version = configure_file(
     src, reshade_src, gamescope_version,
     include_directories : [reshade_include, sol2_include],
     dependencies: [
-      dep_wayland, dep_x11, dep_xdamage, dep_xcomposite, dep_xrender, dep_xext, dep_xfixes,
+      placebo_dep, dep_wayland, dep_x11, dep_xdamage, dep_xcomposite, dep_xrender, dep_xext, dep_xfixes,
       dep_xxf86vm, dep_xres, glm_dep, drm_dep, wayland_server,
       xkbcommon, thread_dep, sdl2_dep, wlroots_dep,
       vulkan_dep, liftoff_dep, dep_xtst, dep_xmu, cap_dep, epoll_dep, pipewire_dep, librt_dep,
