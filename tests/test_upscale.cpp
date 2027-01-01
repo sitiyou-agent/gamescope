@@ -66,3 +66,24 @@ TEST_CASE("GetUpscaleSettings", "[upscale]") {
 		REQUIRE( settings.eScaler == GamescopeUpscaleScaler::AUTO );
 	}
 }
+
+TEST_CASE("libplacebo is an SDR RGB pre-pass without the sharpness control", "[upscale]") {
+	const auto filter = GamescopeUpscaleFilter::LIBPLACEBO;
+	REQUIRE_FALSE( UpscaleFilterUsesSharpness( filter ) );
+	REQUIRE_FALSE( DoesHardwareSupportUpscaleFilter( filter ) );
+	for ( auto color : { GAMESCOPE_APP_TEXTURE_COLORSPACE_LINEAR, GAMESCOPE_APP_TEXTURE_COLORSPACE_SRGB } )
+	{
+		REQUIRE( ResolveUpscaleFilter( filter, color, false ) == filter );
+		REQUIRE( ResolveUpscaleFilter( filter, color, true ) == GamescopeUpscaleFilter::LINEAR );
+	}
+	for ( auto color : { GAMESCOPE_APP_TEXTURE_COLORSPACE_SCRGB, GAMESCOPE_APP_TEXTURE_COLORSPACE_HDR10_PQ, GAMESCOPE_APP_TEXTURE_COLORSPACE_PASSTHRU } )
+		REQUIRE( ResolveUpscaleFilter( filter, color, false ) == GamescopeUpscaleFilter::LINEAR );
+}
+
+TEST_CASE("libplacebo option follows the build feature", "[upscale]") {
+#if HAVE_LIBPLACEBO
+	REQUIRE( ParseUpscaleFilter( "libplacebo" ) == GamescopeUpscaleFilter::LIBPLACEBO );
+#else
+	REQUIRE_FALSE( ParseUpscaleFilter( "libplacebo" ).has_value() );
+#endif
+}
